@@ -1,4 +1,4 @@
-name: Sync & Deploy edgetunnel Pages (×11)
+name: Sync & Deploy edgetunnel Pages (x11)
 
 on:
   push:
@@ -90,11 +90,7 @@ jobs:
 
       - name: Patch wrangler.toml for Pages
         run: |
-          cat > wrangler.toml << 'EOF'
-name = "placeholder"
-pages_build_output_dir = "."
-compatibility_date = "2025-11-04"
-EOF
+          printf 'name = "placeholder"\npages_build_output_dir = "."\ncompatibility_date = "2025-11-04"\n' > wrangler.toml
           cat wrangler.toml
 
       - name: Ensure Pages project exists
@@ -116,14 +112,14 @@ EOF
               -d "{\"name\": \"$PROJECT\", \"production_branch\": \"main\"}"
           fi
 
-      - name: Deploy Pages — ${{ matrix.project }}
+      - name: Deploy Pages
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ steps.creds.outputs.token }}
           accountId: ${{ steps.creds.outputs.account }}
           command: pages deploy . --project-name=${{ matrix.project }} --branch=main
 
-      - name: Set env vars — ${{ matrix.project }}
+      - name: Set env vars
         env:
           TOKEN:       ${{ steps.creds.outputs.token }}
           ACCOUNT:     ${{ steps.creds.outputs.account }}
