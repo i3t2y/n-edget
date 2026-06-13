@@ -47,6 +47,37 @@ jobs:
           - index: 9;  project: sd09;  is_main: "false"
           - index: 10; project: sd10;  is_main: "false"
 
+  write-kv:
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write ADD.txt to KV
+        env:
+          CF_ACCOUNT_IDS:       $
+          CF_TOKENS:            $
+          EDT_KV_NAMESPACE_ID:  $
+          EDT_ADD_TXT:          $
+        run: |
+          # 主面板账号是第1位
+          ACCOUNT=$(echo "$CF_ACCOUNT_IDS" | cut -d',' -f1)
+          TOKEN=$(echo "$CF_TOKENS"        | cut -d',' -f1)
+
+          # 将 ADD.txt 内容 base64 编码后写入 KV
+          ENCODED=$(echo "$EDT_ADD_TXT" | base64 -w 0)
+
+          RESPONSE=$(curl -s -o /dev/null -w "%{http_code}" -X PUT \
+            "https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/storage/kv/namespaces/${EDT_KV_NAMESPACE_ID}/values/ADD.txt" \
+            -H "Authorization: Bearer ${TOKEN}" \
+            -H "Content-Type: text/plain" \
+            --data-raw "$EDT_ADD_TXT")
+
+          echo "KV write response: $RESPONSE"
+          if [ "$RESPONSE" != "200" ]; then
+            echo "::error::KV write failed with HTTP $RESPONSE"
+            exit 1
+          fi
+          echo "ADD.txt written to KV successfully."
+
     steps:
       - uses: actions/checkout@v4
 
