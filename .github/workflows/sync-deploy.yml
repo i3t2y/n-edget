@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          token: $
+          token: ${{ secrets.GITHUB_TOKEN }}
           fetch-depth: 0
 
       - name: Sync upstream
@@ -35,48 +35,39 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - index: 0;  project: sd00;  is_main: "true"
-          - index: 1;  project: sd01;  is_main: "false"
-          - index: 2;  project: sd02;  is_main: "false"
-          - index: 3;  project: sd03;  is_main: "false"
-          - index: 4;  project: sd04;  is_main: "false"
-          - index: 5;  project: sd05;  is_main: "false"
-          - index: 6;  project: sd06;  is_main: "false"
-          - index: 7;  project: sd07;  is_main: "false"
-          - index: 8;  project: sd8;   is_main: "false"
-          - index: 9;  project: sd09;  is_main: "false"
-          - index: 10; project: sd10;  is_main: "false"
-
-  write-kv:
-    needs: deploy
-    runs-on: ubuntu-latest
-    steps:
-      - name: Write ADD.txt to KV
-        env:
-          CF_ACCOUNT_IDS:       $
-          CF_TOKENS:            $
-          EDT_KV_NAMESPACE_ID:  $
-          EDT_ADD_TXT:          $
-        run: |
-          # 主面板账号是第1位
-          ACCOUNT=$(echo "$CF_ACCOUNT_IDS" | cut -d',' -f1)
-          TOKEN=$(echo "$CF_TOKENS"        | cut -d',' -f1)
-
-          # 将 ADD.txt 内容 base64 编码后写入 KV
-          ENCODED=$(echo "$EDT_ADD_TXT" | base64 -w 0)
-
-          RESPONSE=$(curl -s -o /dev/null -w "%{http_code}" -X PUT \
-            "https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/storage/kv/namespaces/${EDT_KV_NAMESPACE_ID}/values/ADD.txt" \
-            -H "Authorization: Bearer ${TOKEN}" \
-            -H "Content-Type: text/plain" \
-            --data-raw "$EDT_ADD_TXT")
-
-          echo "KV write response: $RESPONSE"
-          if [ "$RESPONSE" != "200" ]; then
-            echo "::error::KV write failed with HTTP $RESPONSE"
-            exit 1
-          fi
-          echo "ADD.txt written to KV successfully."
+          - index: 0
+            project: sd00
+            is_main: "true"
+          - index: 1
+            project: sd01
+            is_main: "false"
+          - index: 2
+            project: sd02
+            is_main: "false"
+          - index: 3
+            project: sd03
+            is_main: "false"
+          - index: 4
+            project: sd04
+            is_main: "false"
+          - index: 5
+            project: sd05
+            is_main: "false"
+          - index: 6
+            project: sd06
+            is_main: "false"
+          - index: 7
+            project: sd07
+            is_main: "false"
+          - index: 8
+            project: sd8
+            is_main: "false"
+          - index: 9
+            project: sd09
+            is_main: "false"
+          - index: 10
+            project: sd10
+            is_main: "false"
 
     steps:
       - uses: actions/checkout@v4
@@ -84,57 +75,78 @@ jobs:
       - name: Extract credentials
         id: creds
         env:
-          CF_ACCOUNT_IDS: $
-          CF_TOKENS: $
+          CF_ACCOUNT_IDS: ${{ secrets.CF_ACCOUNT_IDS }}
+          CF_TOKENS: ${{ secrets.CF_TOKENS }}
         run: |
-          # index 0 = 主面板账号，index 1~10 = 节点账号
-          # CF_ACCOUNT_IDS / CF_TOKENS 第1位存主面板，第2~11位存节点账号
-          POS=$(( $ + 1 ))
-          ACCOUNT=$(echo "$CF_ACCOUNT_IDS" | cut -d',' -f${POS})
-          TOKEN=$(echo "$CF_TOKENS"        | cut -d',' -f${POS})
+          POS=$(( ${{ matrix.index }} + 1 ))
+          ACCOUNT=$(echo "$CF_ACCOUNT_IDS" | cut -d',' -f$POS)
+          TOKEN=$(echo "$CF_TOKENS"        | cut -d',' -f$POS)
           echo "account=$ACCOUNT" >> $GITHUB_OUTPUT
           echo "token=$TOKEN"     >> $GITHUB_OUTPUT
 
-      - name: Deploy Pages — $
+      - name: Deploy Pages — ${{ matrix.project }}
         uses: cloudflare/wrangler-action@v3
         with:
-          apiToken: $
-          accountId: $
-          command: pages deploy . --project-name=$ --branch=main
+          apiToken: ${{ steps.creds.outputs.token }}
+          accountId: ${{ steps.creds.outputs.account }}
+          command: pages deploy . --project-name=${{ matrix.project }} --branch=main
 
-      - name: Set env vars — $
+      - name: Set env vars — ${{ matrix.project }}
         env:
-          TOKEN:       $
-          ACCOUNT:     $
-          EDT_ADMIN:   $
-          EDT_UUID:    $
-          EDT_KEY:     $
-          EDT_PROXYIP: $
-          EDT_HOST:    $
-          PROJECT:     $
-          IS_MAIN:     $
+          TOKEN:       ${{ steps.creds.outputs.token }}
+          ACCOUNT:     ${{ steps.creds.outputs.account }}
+          EDT_ADMIN:   ${{ secrets.EDT_ADMIN }}
+          EDT_UUID:    ${{ secrets.EDT_UUID }}
+          EDT_KEY:     ${{ secrets.EDT_KEY }}
+          EDT_PROXYIP: ${{ secrets.EDT_PROXYIP }}
+          EDT_HOST:    ${{ secrets.EDT_HOST }}
+          PROJECT:     ${{ matrix.project }}
+          IS_MAIN:     ${{ matrix.is_main }}
         run: |
-          # 主面板额外注入 HOST，节点账号不注入
           if [ "$IS_MAIN" = "true" ]; then
             HOST_VALUE="$EDT_HOST"
           else
             HOST_VALUE=""
           fi
-
           curl -s -X PATCH \
-            "https://api.cloudflare.com/client/v4/accounts//pages/projects/" \
-            -H "Authorization: Bearer " \
+            "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/pages/projects/$PROJECT" \
+            -H "Authorization: Bearer $TOKEN" \
             -H "Content-Type: application/json" \
             -d "{
               \"deployment_configs\": {
                 \"production\": {
                   \"env_vars\": {
-                    \"ADMIN\":   {\"value\": \"\"},
-                    \"UUID\":    {\"value\": \"\"},
-                    \"KEY\":     {\"value\": \"\"},
-                    \"PROXYIP\": {\"value\": \"\"},
-                    \"HOST\":    {\"value\": \"\"}
+                    \"ADMIN\":   {\"value\": \"$EDT_ADMIN\"},
+                    \"UUID\":    {\"value\": \"$EDT_UUID\"},
+                    \"KEY\":     {\"value\": \"$EDT_KEY\"},
+                    \"PROXYIP\": {\"value\": \"$EDT_PROXYIP\"},
+                    \"HOST\":    {\"value\": \"$HOST_VALUE\"}
                   }
                 }
               }
             }"
+
+  write-kv:
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write ADD.txt to KV
+        env:
+          CF_ACCOUNT_IDS:      ${{ secrets.CF_ACCOUNT_IDS }}
+          CF_TOKENS:           ${{ secrets.CF_TOKENS }}
+          EDT_KV_NAMESPACE_ID: ${{ secrets.EDT_KV_NAMESPACE_ID }}
+          EDT_ADD_TXT:         ${{ secrets.EDT_ADD_TXT }}
+        run: |
+          ACCOUNT=$(echo "$CF_ACCOUNT_IDS" | cut -d',' -f1)
+          TOKEN=$(echo "$CF_TOKENS"        | cut -d',' -f1)
+          RESPONSE=$(curl -s -o /dev/null -w "%{http_code}" -X PUT \
+            "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/storage/kv/namespaces/$EDT_KV_NAMESPACE_ID/values/ADD.txt" \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "Content-Type: text/plain" \
+            --data-raw "$EDT_ADD_TXT")
+          echo "KV write response: $RESPONSE"
+          if [ "$RESPONSE" != "200" ]; then
+            echo "::error::KV write failed with HTTP $RESPONSE"
+            exit 1
+          fi
+          echo "ADD.txt written to KV successfully."
