@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          token: $
           fetch-depth: 0
 
       - name: Sync upstream
@@ -78,20 +78,29 @@ jobs:
       - name: Extract credentials
         id: creds
         env:
-          CF_ACCOUNT_IDS: ${{ secrets.CF_ACCOUNT_IDS }}
-          CF_TOKENS: ${{ secrets.CF_TOKENS }}
+          CF_ACCOUNT_IDS: $
+          CF_TOKENS: $
         run: |
-          POS=$(( ${{ matrix.index }} + 1 ))
+          POS=$(( $ + 1 ))
           ACCOUNT=$(echo "$CF_ACCOUNT_IDS" | cut -d',' -f$POS)
           TOKEN=$(echo "$CF_TOKENS"        | cut -d',' -f$POS)
           echo "account=$ACCOUNT" >> $GITHUB_OUTPUT
           echo "token=$TOKEN"     >> $GITHUB_OUTPUT
 
+      - name: Patch wrangler.toml for Pages
+        run: |
+          cat > wrangler.toml << 'EOF'
+          name = "placeholder"
+          pages_build_output_dir = "."
+          compatibility_date = "2025-11-04"
+          keep_vars = true
+          EOF
+
       - name: Ensure Pages project exists
         env:
-          TOKEN:   ${{ steps.creds.outputs.token }}
-          ACCOUNT: ${{ steps.creds.outputs.account }}
-          PROJECT: ${{ matrix.project }}
+          TOKEN:   $
+          ACCOUNT: $
+          PROJECT: $
         run: |
           STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
             "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/pages/projects/$PROJECT" \
@@ -106,24 +115,24 @@ jobs:
               -d "{\"name\": \"$PROJECT\", \"production_branch\": \"main\"}"
           fi
 
-      - name: Deploy Pages — ${{ matrix.project }}
+      - name: Deploy Pages — $
         uses: cloudflare/wrangler-action@v3
         with:
-          apiToken: ${{ steps.creds.outputs.token }}
-          accountId: ${{ steps.creds.outputs.account }}
-          command: pages deploy . --project-name=${{ matrix.project }} --branch=main
+          apiToken: $
+          accountId: $
+          command: pages deploy . --project-name=$ --branch=main
 
-      - name: Set env vars — ${{ matrix.project }}
+      - name: Set env vars — $
         env:
-          TOKEN:       ${{ steps.creds.outputs.token }}
-          ACCOUNT:     ${{ steps.creds.outputs.account }}
-          EDT_ADMIN:   ${{ secrets.EDT_ADMIN }}
-          EDT_UUID:    ${{ secrets.EDT_UUID }}
-          EDT_KEY:     ${{ secrets.EDT_KEY }}
-          EDT_PROXYIP: ${{ secrets.EDT_PROXYIP }}
-          EDT_HOST:    ${{ secrets.EDT_HOST }}
-          PROJECT:     ${{ matrix.project }}
-          IS_MAIN:     ${{ matrix.is_main }}
+          TOKEN:       $
+          ACCOUNT:     $
+          EDT_ADMIN:   $
+          EDT_UUID:    $
+          EDT_KEY:     $
+          EDT_PROXYIP: $
+          EDT_HOST:    $
+          PROJECT:     $
+          IS_MAIN:     $
         run: |
           if [ "$IS_MAIN" = "true" ]; then
             HOST_VALUE="$EDT_HOST"
@@ -154,10 +163,10 @@ jobs:
     steps:
       - name: Write ADD.txt to KV
         env:
-          CF_ACCOUNT_IDS:      ${{ secrets.CF_ACCOUNT_IDS }}
-          CF_TOKENS:           ${{ secrets.CF_TOKENS }}
-          EDT_KV_NAMESPACE_ID: ${{ secrets.EDT_KV_NAMESPACE_ID }}
-          EDT_ADD_TXT:         ${{ secrets.EDT_ADD_TXT }}
+          CF_ACCOUNT_IDS:      $
+          CF_TOKENS:           $
+          EDT_KV_NAMESPACE_ID: $
+          EDT_ADD_TXT:         $
         run: |
           ACCOUNT=$(echo "$CF_ACCOUNT_IDS" | cut -d',' -f1)
           TOKEN=$(echo "$CF_TOKENS"        | cut -d',' -f1)
