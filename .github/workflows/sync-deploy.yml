@@ -1,0 +1,78 @@
+name: Sync Upstream & Deploy to Pages
+
+on:
+  schedule:
+    - cron: '0 1 * * *'
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Sync upstream
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/cmliu/edgetunnel.git || true
+          git fetch upstream
+          git merge upstream/main --allow-unrelated-histories -X theirs \
+            -m "chore: sync upstream $(date +%Y%m%d)" || true
+          git push origin main
+
+  deploy:
+    needs: sync
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { id: "01", account: CF_ACCOUNT_ID_E01, token: CF_TOKEN_E01 }
+          - { id: "02", account: CF_ACCOUNT_ID_E02, token: CF_TOKEN_E02 }
+          - { id: "03", account: CF_ACCOUNT_ID_E03, token: CF_TOKEN_E03 }
+          - { id: "04", account: CF_ACCOUNT_ID_E04, token: CF_TOKEN_E04 }
+          - { id: "05", account: CF_ACCOUNT_ID_E05, token: CF_TOKEN_E05 }
+          - { id: "06", account: CF_ACCOUNT_ID_E06, token: CF_TOKEN_E06 }
+          - { id: "07", account: CF_ACCOUNT_ID_E07, token: CF_TOKEN_E07 }
+          - { id: "08", account: CF_ACCOUNT_ID_E08, token: CF_TOKEN_E08 }
+          - { id: "09", account: CF_ACCOUNT_ID_E09, token: CF_TOKEN_E09 }
+          - { id: "10", account: CF_ACCOUNT_ID_E10, token: CF_TOKEN_E10 }
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Wrangler
+        run: npm install -g wrangler
+
+      - name: Deploy to Pages ${{ matrix.id }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets[matrix.token] }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets[matrix.account] }}
+        run: |
+          wrangler pages deploy . \
+            --project-name "edgetunnel-${{ matrix.id }}" \
+            --commit-dirty=true
+
+      - name: Set Pages env vars via API
+        env:
+          CF_TOKEN: ${{ secrets[matrix.token] }}
+          CF_ACCOUNT: ${{ secrets[matrix.account] }}
+        run: |
+          curl -s -X PATCH \
+            "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT}/pages/projects/edgetunnel-${{ matrix.id }}" \
+            -H "Authorization: Bearer ${CF_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d '{
+              "deployment_configs": {
+                "production": {
+                  "env_vars": {
+                    "ADMIN": {"value": "${{ secrets.EDT_ADMIN }}"},
+                    "UUID":  {"value": "${{ secrets.EDT_UUID }}"}
+                  }
+                }
+              }
+            }'
