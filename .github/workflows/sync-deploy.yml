@@ -121,21 +121,25 @@ jobs:
 
       - name: Set env vars
         env:
-          TOKEN:       ${{ steps.creds.outputs.token }}
-          ACCOUNT:     ${{ steps.creds.outputs.account }}
-          EDT_ADMIN:   ${{ secrets.EDT_ADMIN }}
-          EDT_UUID:    ${{ secrets.EDT_UUID }}
-          EDT_KEY:     ${{ secrets.EDT_KEY }}
-          EDT_PROXYIP: ${{ secrets.EDT_PROXYIP }}
-          EDT_HOST:    ${{ secrets.EDT_HOST }}
-          PROJECT:     ${{ matrix.project }}
-          IS_MAIN:     ${{ matrix.is_main }}
+          TOKEN:               ${{ steps.creds.outputs.token }}
+          ACCOUNT:             ${{ steps.creds.outputs.account }}
+          EDT_ADMIN:           ${{ secrets.EDT_ADMIN }}
+          EDT_UUID:            ${{ secrets.EDT_UUID }}
+          EDT_KEY:             ${{ secrets.EDT_KEY }}
+          EDT_PROXYIP:         ${{ secrets.EDT_PROXYIP }}
+          EDT_HOST:            ${{ secrets.EDT_HOST }}
+          EDT_KV_NAMESPACE_ID: ${{ secrets.EDT_KV_NAMESPACE_ID }}
+          PROJECT:             ${{ matrix.project }}
+          IS_MAIN:             ${{ matrix.is_main }}
         run: |
           if [ "$IS_MAIN" = "true" ]; then
             HOST_VALUE="$EDT_HOST"
+            KV_BINDING=", \"kv_namespaces\": {\"KV\": {\"namespace_id\": \"$EDT_KV_NAMESPACE_ID\"}}"
           else
             HOST_VALUE=""
+            KV_BINDING=""
           fi
+
           curl -s -X PATCH \
             "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/pages/projects/$PROJECT" \
             -H "Authorization: Bearer $TOKEN" \
@@ -150,6 +154,7 @@ jobs:
                     \"PROXYIP\": {\"value\": \"$EDT_PROXYIP\", \"type\": \"plain_text\"},
                     \"HOST\":    {\"value\": \"$HOST_VALUE\",  \"type\": \"plain_text\"}
                   }
+                  $KV_BINDING
                 }
               }
             }"
