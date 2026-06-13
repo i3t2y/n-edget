@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          token: ${{ secrets.GH_PAT }}
+          token: $
           fetch-depth: 0
 
       - name: Sync upstream
@@ -29,7 +29,7 @@ jobs:
           git fetch upstream
           git merge upstream/main --allow-unrelated-histories -X theirs \
             -m "chore: sync upstream $(date +%Y%m%d)" || true
-          git push https://x-access-token:${{ secrets.GH_PAT }}@github.com/i3t2y/n-edget.git main
+          git push https://x-access-token:$@github.com/i3t2y/n-edget.git main
 
   deploy:
     needs: sync
@@ -80,8 +80,9 @@ jobs:
         env:
           CF_ACCOUNT_IDS: $
           CF_TOKENS: $
+          MATRIX_INDEX: $
         run: |
-          POS=$(( $ + 1 ))
+          POS=$(( MATRIX_INDEX + 1 ))
           ACCOUNT=$(echo "$CF_ACCOUNT_IDS" | cut -d',' -f$POS)
           TOKEN=$(echo "$CF_TOKENS"        | cut -d',' -f$POS)
           echo "account=$ACCOUNT" >> $GITHUB_OUTPUT
