@@ -27,52 +27,51 @@ jobs:
   deploy:
     needs: sync
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { id: "01", account: 7e539e7a9a01edfaefc52ba21ebd79b4, cfut_blvDJaKiiGnKarWxGENDidUE81ZuSHmxDQKts5zd584a24bb }
-          - { id: "02", account: ab600d727a56c9193654dfcb3ee181cd, cfut_Gve7GqMJDekwy1VrZcfQ49FxFAVZhQrBV3YygVTA97738f69 }
-          - { id: "03", account: 29939bccc206ff80dfc0d1d6c4b120b8, cfut_nufKHthv7KfwO4we3rO4cIMibtqmgiPQ2Fro0so8e5a1ba8b }
-          - { id: "04", account: c6efb2a4d156fb309e1b732489b8dd01, cfut_MdCWZQFXSvTAexFnPCPq15XviMCmK8O4fJKz6bM141d395f0 }
-          - { id: "05", account: 84015c0d1c4c3506f062d79e2b541f41, cfut_dXCdQzNRRsnulxoPiXK3Et9bVmu9ZZ5whupf2kFUf8bd7d92 }
-          - { id: "06", account: 7641c0db44b927f497c3f78cf481c361, cfut_bKGYrE1FFSiGruhtCMxynF10pAKuqhvGccNWLSXe9fbb081e }
-          - { id: "07", account: 6b88aac11f86295f8aaf83d46ce1491d, cfut_FBgpDOaemsoVZxHTcZ9mvtospcEUK21XuYpBUIWIa7223b59 }
-          - { id: "08", account: f6105a38af03c560f6be3e40bdcf49fb, cfut_7eGEZzUJ6UXoqVOLBF1cInoTJkm4FFVq9XsbSoiWd9072083 }
-          - { id: "09", account: 1f859948f7f4cd77677d27563d3e480b, cfut_8i61NHyWoDilprUigZPXkKJ3guU3iRjqhYDoh6kB03ae225e }
-          - { id: "10", account: 5d59601ac222c00dd9ff199d65f348f8, cfut_3qVs42X1eA7ametVGJYwljJ9O0TTO6hK9iknAL3C31ba8461 }
-
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Wrangler
         run: npm install -g wrangler
 
-      - name: Deploy to Pages ${{ matrix.id }}
+      - name: Deploy to all accounts
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets[matrix.token] }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets[matrix.account] }}
+          CF_ACCOUNT_IDS: ${{ secrets.CF_ACCOUNT_IDS }}
+          CF_TOKENS: ${{ secrets.CF_TOKENS }}
+          EDT_ADMIN: ${{ secrets.EDT_ADMIN }}
+          EDT_UUID: ${{ secrets.EDT_UUID }}
         run: |
-          wrangler pages deploy . \
-            --project-name "edgetunnel-${{ matrix.id }}" \
-            --commit-dirty=true
+          IFS=',' read -ra ACCOUNTS <<< "$CF_ACCOUNT_IDS"
+          IFS=',' read -ra TOKENS   <<< "$CF_TOKENS"
 
-      - name: Set Pages env vars via API
-        env:
-          CF_TOKEN: ${{ secrets[matrix.token] }}
-          CF_ACCOUNT: ${{ secrets[matrix.account] }}
-        run: |
-          curl -s -X PATCH \
-            "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT}/pages/projects/edgetunnel-${{ matrix.id }}" \
-            -H "Authorization: Bearer ${CF_TOKEN}" \
-            -H "Content-Type: application/json" \
-            -d '{
-              "deployment_configs": {
-                "production": {
-                  "env_vars": {
-                    "ADMIN": {"value": "${{ secrets.EDT_ADMIN }}"},
-                    "UUID":  {"value": "${{ secrets.EDT_UUID }}"}
+          for i in "${!ACCOUNTS[@]}"; do
+            ACCOUNT="${ACCOUNTS[$i]}"
+            TOKEN="${TOKENS[$i]}"
+            IDX=$(printf "%02d" $((i + 1)))
+
+            echo ">>> Deploying to account $IDX ..."
+
+            CLOUDFLARE_API_TOKEN="$TOKEN" \
+            CLOUDFLARE_ACCOUNT_ID="$ACCOUNT" \
+            wrangler pages deploy . \
+              --project-name "edgetunnel-${IDX}" \
+              --commit-dirty=true
+
+            echo ">>> Setting env vars for account $IDX ..."
+
+            curl -s -X PATCH \
+              "https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/pages/projects/edgetunnel-${IDX}" \
+              -H "Authorization: Bearer ${TOKEN}" \
+              -H "Content-Type: application/json" \
+              -d "{
+                \"deployment_configs\": {
+                  \"production\": {
+                    \"env_vars\": {
+                      \"ADMIN\": {\"value\": \"${EDT_ADMIN}\"},
+                      \"UUID\":  {\"value\": \"${EDT_UUID}\"}
+                    }
                   }
                 }
-              }
-            }'
+              }"
+
+            echo ">>> Done: account $IDX"
+          done
