@@ -79,8 +79,8 @@ jobs:
         id: creds
         env:
           CF_ACCOUNT_IDS: ${{ secrets.CF_ACCOUNT_IDS }}
-          CF_TOKENS: ${{ secrets.CF_TOKENS }}
-          MATRIX_INDEX: ${{ matrix.index }}
+          CF_TOKENS:      ${{ secrets.CF_TOKENS }}
+          MATRIX_INDEX:   ${{ matrix.index }}
         run: |
           POS=$(( MATRIX_INDEX + 1 ))
           ACCOUNT=$(echo "$CF_ACCOUNT_IDS" | cut -d',' -f$POS)
@@ -89,8 +89,43 @@ jobs:
           echo "token=$TOKEN"     >> $GITHUB_OUTPUT
 
       - name: Patch wrangler.toml for Pages
+        env:
+          EDT_ADMIN:           ${{ secrets.EDT_ADMIN }}
+          EDT_UUID:            ${{ secrets.EDT_UUID }}
+          EDT_KEY:             ${{ secrets.EDT_KEY }}
+          EDT_PROXYIP:         ${{ secrets.EDT_PROXYIP }}
+          EDT_HOST:            ${{ secrets.EDT_HOST }}
+          EDT_KV_NAMESPACE_ID: ${{ secrets.EDT_KV_NAMESPACE_ID }}
+          IS_MAIN:             ${{ matrix.is_main }}
         run: |
-          printf 'name = "placeholder"\npages_build_output_dir = "."\ncompatibility_date = "2025-11-04"\n' > wrangler.toml
+          if [ "$IS_MAIN" = "true" ]; then
+            HOST_VALUE="$EDT_HOST"
+            KV_BLOCK="[[kv_namespaces]]
+          binding = \"KV\"
+          id = \"$EDT_KV_NAMESPACE_ID\""
+          else
+            HOST_VALUE=""
+            KV_BLOCK=""
+          fi
+
+          cat > wrangler.toml << 'TOML_EOF'
+          name = "placeholder"
+          pages_build_output_dir = "."
+          compatibility_date = "2025-11-04"
+          TOML_EOF
+
+          # 单独追加 vars（避免 heredoc 变量展开问题）
+          cat >> wrangler.toml << TOML_EOF
+          [vars]
+          ADMIN   = "$EDT_ADMIN"
+          UUID    = "$EDT_UUID"
+          KEY     = "$EDT_KEY"
+          PROXYIP = "$EDT_PROXYIP"
+          HOST    = "$HOST_VALUE"
+
+          $KV_BLOCK
+          TOML_EOF
+
           cat wrangler.toml
 
       - name: Ensure Pages project exists
@@ -118,43 +153,6 @@ jobs:
           apiToken: ${{ steps.creds.outputs.token }}
           accountId: ${{ steps.creds.outputs.account }}
           command: pages deploy . --project-name=${{ matrix.project }} --branch=main
-
-      - name: Set env vars
-        env:
-          TOKEN:               ${{ steps.creds.outputs.token }}
-          ACCOUNT:             ${{ steps.creds.outputs.account }}
-          EDT_ADMIN:           ${{ secrets.EDT_ADMIN }}
-          EDT_UUID:            ${{ secrets.EDT_UUID }}
-          EDT_KEY:             ${{ secrets.EDT_KEY }}
-          EDT_PROXYIP:         ${{ secrets.EDT_PROXYIP }}
-          EDT_HOST:            ${{ secrets.EDT_HOST }}
-          EDT_KV_NAMESPACE_ID: ${{ secrets.EDT_KV_NAMESPACE_ID }}
-          PROJECT:             ${{ matrix.project }}
-          IS_MAIN:             ${{ matrix.is_main }}
-        run: |
-          if [ "$IS_MAIN" = "true" ]; then
-            HOST_VALUE="$EDT_HOST"
-          else
-            HOST_VALUE=""
-          fi
-          curl -s -X PATCH \
-            "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/pages/projects/$PROJECT" \
-            -H "Authorization: Bearer $TOKEN" \
-            -H "Content-Type: application/json" \
-            -d "{
-              \"deployment_configs\": {
-                \"production\": {
-                  \"env_vars\": {
-                    \"ADMIN\":   {\"value\": \"$EDT_ADMIN\",   \"type\": \"secret_text\"},
-                    \"UUID\":    {\"value\": \"$EDT_UUID\",    \"type\": \"secret_text\"},
-                    \"KEY\":     {\"value\": \"$EDT_KEY\",     \"type\": \"secret_text\"},
-                    \"PROXYIP\": {\"value\": \"$EDT_PROXYIP\", \"type\": \"secret_text\"},
-                    \"HOST\":    {\"value\": \"$HOST_VALUE\",  \"type\": \"secret_text\"}
-                  },
-                  \"kv_namespaces\": {\"KV\": {\"namespace_id\": \"$EDT_KV_NAMESPACE_ID\"}}
-                }
-              }
-            }"
 
   write-kv:
     needs: deploy
