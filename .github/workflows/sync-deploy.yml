@@ -1,4 +1,4 @@
-name: Sync & Deploy edgetunnel Pages (×10)
+name: Sync & Deploy edgetunnel Pages (×11)
 
 on:
   push:
@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          token: $
           fetch-depth: 0
 
       - name: Sync upstream
@@ -35,16 +35,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - index: 1;  project: sd01
-          - index: 2;  project: sd02
-          - index: 3;  project: sd03
-          - index: 4;  project: sd04
-          - index: 5;  project: sd05
-          - index: 6;  project: sd06
-          - index: 7;  project: sd07
-          - index: 8;  project: sd8
-          - index: 9;  project: sd09
-          - index: 10; project: sd10
+          - index: 0;  project: sd00;  is_main: "true"
+          - index: 1;  project: sd01;  is_main: "false"
+          - index: 2;  project: sd02;  is_main: "false"
+          - index: 3;  project: sd03;  is_main: "false"
+          - index: 4;  project: sd04;  is_main: "false"
+          - index: 5;  project: sd05;  is_main: "false"
+          - index: 6;  project: sd06;  is_main: "false"
+          - index: 7;  project: sd07;  is_main: "false"
+          - index: 8;  project: sd8;   is_main: "false"
+          - index: 9;  project: sd09;  is_main: "false"
+          - index: 10; project: sd10;  is_main: "false"
 
     steps:
       - uses: actions/checkout@v4
@@ -52,43 +53,56 @@ jobs:
       - name: Extract credentials
         id: creds
         env:
-          CF_ACCOUNT_IDS: ${{ secrets.CF_ACCOUNT_IDS }}
-          CF_TOKENS: ${{ secrets.CF_TOKENS }}
+          CF_ACCOUNT_IDS: $
+          CF_TOKENS: $
         run: |
-          ACCOUNT=$(echo "$CF_ACCOUNT_IDS" | cut -d',' -f${{ matrix.index }})
-          TOKEN=$(echo "$CF_TOKENS"        | cut -d',' -f${{ matrix.index }})
+          # index 0 = 主面板账号，index 1~10 = 节点账号
+          # CF_ACCOUNT_IDS / CF_TOKENS 第1位存主面板，第2~11位存节点账号
+          POS=$(( $ + 1 ))
+          ACCOUNT=$(echo "$CF_ACCOUNT_IDS" | cut -d',' -f${POS})
+          TOKEN=$(echo "$CF_TOKENS"        | cut -d',' -f${POS})
           echo "account=$ACCOUNT" >> $GITHUB_OUTPUT
           echo "token=$TOKEN"     >> $GITHUB_OUTPUT
 
-      - name: Deploy Pages — ${{ matrix.project }}
+      - name: Deploy Pages — $
         uses: cloudflare/wrangler-action@v3
         with:
-          apiToken: ${{ steps.creds.outputs.token }}
-          accountId: ${{ steps.creds.outputs.account }}
-          command: pages deploy . --project-name=${{ matrix.project }} --branch=main
+          apiToken: $
+          accountId: $
+          command: pages deploy . --project-name=$ --branch=main
 
-      - name: Set env vars — ${{ matrix.project }}
+      - name: Set env vars — $
         env:
-          TOKEN: ${{ steps.creds.outputs.token }}
-          ACCOUNT: ${{ steps.creds.outputs.account }}
-          EDT_ADMIN:   ${{ secrets.EDT_ADMIN }}
-          EDT_UUID:    ${{ secrets.EDT_UUID }}
-          EDT_KEY:     ${{ secrets.EDT_KEY }}
-          EDT_PROXYIP: ${{ secrets.EDT_PROXYIP }}
-          PROJECT:     ${{ matrix.project }}
+          TOKEN:       $
+          ACCOUNT:     $
+          EDT_ADMIN:   $
+          EDT_UUID:    $
+          EDT_KEY:     $
+          EDT_PROXYIP: $
+          EDT_HOST:    $
+          PROJECT:     $
+          IS_MAIN:     $
         run: |
+          # 主面板额外注入 HOST，节点账号不注入
+          if [ "$IS_MAIN" = "true" ]; then
+            HOST_VALUE="$EDT_HOST"
+          else
+            HOST_VALUE=""
+          fi
+
           curl -s -X PATCH \
-            "https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/pages/projects/${PROJECT}" \
-            -H "Authorization: Bearer ${TOKEN}" \
+            "https://api.cloudflare.com/client/v4/accounts//pages/projects/" \
+            -H "Authorization: Bearer " \
             -H "Content-Type: application/json" \
             -d "{
               \"deployment_configs\": {
                 \"production\": {
                   \"env_vars\": {
-                    \"ADMIN\":   {\"value\": \"${EDT_ADMIN}\"},
-                    \"UUID\":    {\"value\": \"${EDT_UUID}\"},
-                    \"KEY\":     {\"value\": \"${EDT_KEY}\"},
-                    \"PROXYIP\": {\"value\": \"${EDT_PROXYIP}\"}
+                    \"ADMIN\":   {\"value\": \"\"},
+                    \"UUID\":    {\"value\": \"\"},
+                    \"KEY\":     {\"value\": \"\"},
+                    \"PROXYIP\": {\"value\": \"\"},
+                    \"HOST\":    {\"value\": \"\"}
                   }
                 }
               }
