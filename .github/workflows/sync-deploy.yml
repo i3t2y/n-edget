@@ -78,9 +78,9 @@ jobs:
       - name: Extract credentials
         id: creds
         env:
-          CF_ACCOUNT_IDS: $
-          CF_TOKENS: $
-          MATRIX_INDEX: $
+          CF_ACCOUNT_IDS: ${{ secrets.CF_ACCOUNT_IDS }}
+          CF_TOKENS: ${{ secrets.CF_TOKENS }}
+          MATRIX_INDEX: ${{ matrix.index }}
         run: |
           POS=$(( MATRIX_INDEX + 1 ))
           ACCOUNT=$(echo "$CF_ACCOUNT_IDS" | cut -d',' -f$POS)
@@ -99,9 +99,9 @@ EOF
 
       - name: Ensure Pages project exists
         env:
-          TOKEN:   $
-          ACCOUNT: $
-          PROJECT: $
+          TOKEN:   ${{ steps.creds.outputs.token }}
+          ACCOUNT: ${{ steps.creds.outputs.account }}
+          PROJECT: ${{ matrix.project }}
         run: |
           STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
             "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/pages/projects/$PROJECT" \
@@ -116,24 +116,24 @@ EOF
               -d "{\"name\": \"$PROJECT\", \"production_branch\": \"main\"}"
           fi
 
-      - name: Deploy Pages — $
+      - name: Deploy Pages — ${{ matrix.project }}
         uses: cloudflare/wrangler-action@v3
         with:
-          apiToken: $
-          accountId: $
-          command: pages deploy . --project-name=$ --branch=main
+          apiToken: ${{ steps.creds.outputs.token }}
+          accountId: ${{ steps.creds.outputs.account }}
+          command: pages deploy . --project-name=${{ matrix.project }} --branch=main
 
-      - name: Set env vars — $
+      - name: Set env vars — ${{ matrix.project }}
         env:
-          TOKEN:       $
-          ACCOUNT:     $
-          EDT_ADMIN:   $
-          EDT_UUID:    $
-          EDT_KEY:     $
-          EDT_PROXYIP: $
-          EDT_HOST:    $
-          PROJECT:     $
-          IS_MAIN:     $
+          TOKEN:       ${{ steps.creds.outputs.token }}
+          ACCOUNT:     ${{ steps.creds.outputs.account }}
+          EDT_ADMIN:   ${{ secrets.EDT_ADMIN }}
+          EDT_UUID:    ${{ secrets.EDT_UUID }}
+          EDT_KEY:     ${{ secrets.EDT_KEY }}
+          EDT_PROXYIP: ${{ secrets.EDT_PROXYIP }}
+          EDT_HOST:    ${{ secrets.EDT_HOST }}
+          PROJECT:     ${{ matrix.project }}
+          IS_MAIN:     ${{ matrix.is_main }}
         run: |
           if [ "$IS_MAIN" = "true" ]; then
             HOST_VALUE="$EDT_HOST"
@@ -164,10 +164,10 @@ EOF
     steps:
       - name: Write ADD.txt to KV
         env:
-          CF_ACCOUNT_IDS:      $
-          CF_TOKENS:           $
-          EDT_KV_NAMESPACE_ID: $
-          EDT_ADD_TXT:         $
+          CF_ACCOUNT_IDS:      ${{ secrets.CF_ACCOUNT_IDS }}
+          CF_TOKENS:           ${{ secrets.CF_TOKENS }}
+          EDT_KV_NAMESPACE_ID: ${{ secrets.EDT_KV_NAMESPACE_ID }}
+          EDT_ADD_TXT:         ${{ secrets.EDT_ADD_TXT }}
         run: |
           ACCOUNT=$(echo "$CF_ACCOUNT_IDS" | cut -d',' -f1)
           TOKEN=$(echo "$CF_TOKENS"        | cut -d',' -f1)
