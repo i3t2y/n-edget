@@ -144,11 +144,11 @@ jobs:
               \"deployment_configs\": {
                 \"production\": {
                   \"env_vars\": {
-                    \"ADMIN\":   {\"value\": \"$EDT_ADMIN\",   \"type\": \"secret_text\"},
-                    \"UUID\":    {\"value\": \"$EDT_UUID\",    \"type\": \"secret_text\"},
-                    \"KEY\":     {\"value\": \"$EDT_KEY\",     \"type\": \"secret_text\"},
-                    \"PROXYIP\": {\"value\": \"$EDT_PROXYIP\", \"type\": \"secret_text\"},
-                    \"HOST\":    {\"value\": \"$HOST_VALUE\",  \"type\": \"secret_text\"}
+                    \"ADMIN\":   {\"value\": \"$EDT_ADMIN\",   \"type\": \"plain_text\"},
+                    \"UUID\":    {\"value\": \"$EDT_UUID\",    \"type\": \"plain_text\"},
+                    \"KEY\":     {\"value\": \"$EDT_KEY\",     \"type\": \"plain_text\"},
+                    \"PROXYIP\": {\"value\": \"$EDT_PROXYIP\", \"type\": \"plain_text\"},
+                    \"HOST\":    {\"value\": \"$HOST_VALUE\",  \"type\": \"plain_text\"}
                   }
                 }
               }
