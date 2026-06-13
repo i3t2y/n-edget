@@ -134,12 +134,9 @@ jobs:
         run: |
           if [ "$IS_MAIN" = "true" ]; then
             HOST_VALUE="$EDT_HOST"
-            KV_BINDING=", \"kv_namespaces\": {\"KV\": {\"namespace_id\": \"$EDT_KV_NAMESPACE_ID\"}}"
           else
             HOST_VALUE=""
-            KV_BINDING=""
           fi
-
           curl -s -X PATCH \
             "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/pages/projects/$PROJECT" \
             -H "Authorization: Bearer $TOKEN" \
@@ -148,13 +145,13 @@ jobs:
               \"deployment_configs\": {
                 \"production\": {
                   \"env_vars\": {
-                    \"ADMIN\":   {\"value\": \"$EDT_ADMIN\",   \"type\": \"plain_text\"},
-                    \"UUID\":    {\"value\": \"$EDT_UUID\",    \"type\": \"plain_text\"},
-                    \"KEY\":     {\"value\": \"$EDT_KEY\",     \"type\": \"plain_text\"},
-                    \"PROXYIP\": {\"value\": \"$EDT_PROXYIP\", \"type\": \"plain_text\"},
-                    \"HOST\":    {\"value\": \"$HOST_VALUE\",  \"type\": \"plain_text\"}
-                  }
-                  $KV_BINDING
+                    \"ADMIN\":   {\"value\": \"$EDT_ADMIN\",   \"type\": \"secret_text\"},
+                    \"UUID\":    {\"value\": \"$EDT_UUID\",    \"type\": \"secret_text\"},
+                    \"KEY\":     {\"value\": \"$EDT_KEY\",     \"type\": \"secret_text\"},
+                    \"PROXYIP\": {\"value\": \"$EDT_PROXYIP\", \"type\": \"secret_text\"},
+                    \"HOST\":    {\"value\": \"$HOST_VALUE\",  \"type\": \"secret_text\"}
+                  },
+                  \"kv_namespaces\": {\"KV\": {\"namespace_id\": \"$EDT_KV_NAMESPACE_ID\"}}
                 }
               }
             }"
