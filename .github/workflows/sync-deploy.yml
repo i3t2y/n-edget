@@ -141,11 +141,11 @@ jobs:
         run: |
           if [ "$IS_MAIN" = "true" ]; then
             HOST_VALUE="$EDT_HOST"
-            KV_JSON=", \"kv_namespaces\": {\"KV\": {\"namespace_id\": \"$EDT_KV_NAMESPACE_ID\"}}"
           else
             HOST_VALUE=""
-            KV_JSON=""
           fi
+          
+          # 构造完整的配置 JSON，包含变量和 KV 绑定
           curl -s -X PATCH \
             "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/pages/projects/$PROJECT" \
             -H "Authorization: Bearer $TOKEN" \
@@ -159,11 +159,13 @@ jobs:
                     \"KEY\":     {\"value\": \"$EDT_KEY\",     \"type\": \"secret_text\"},
                     \"PROXYIP\": {\"value\": \"$EDT_PROXYIP\", \"type\": \"secret_text\"},
                     \"HOST\":    {\"value\": \"$HOST_VALUE\",  \"type\": \"secret_text\"}
+                  },
+                  \"kv_namespaces\": {
+                    \"KV\": { \"namespace_id\": \"$EDT_KV_NAMESPACE_ID\" }
                   }
-                  $KV_JSON
                 }
               }
-            }"
+            }" | python3 -m json.tool | grep success
 
   write-kv:
     needs: deploy
