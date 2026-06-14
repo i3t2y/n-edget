@@ -88,33 +88,13 @@ jobs:
           echo "account=$ACCOUNT" >> $GITHUB_OUTPUT
           echo "token=$TOKEN"     >> $GITHUB_OUTPUT
 
-      - name: Patch wrangler.toml for Pages
+      - name: Create Clean Config
         run: |
           cat > wrangler.toml << 'EOF'
           name = "placeholder"
           pages_build_output_dir = "."
           compatibility_date = "2025-11-04"
           EOF
-          cat wrangler.toml
-
-      - name: Ensure Pages project exists
-        env:
-          TOKEN:   ${{ steps.creds.outputs.token }}
-          ACCOUNT: ${{ steps.creds.outputs.account }}
-          PROJECT: ${{ matrix.project }}
-        run: |
-          STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
-            "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/pages/projects/$PROJECT" \
-            -H "Authorization: Bearer $TOKEN")
-          echo "Project check HTTP: $STATUS"
-          if [ "$STATUS" = "404" ]; then
-            echo "Project not found, creating..."
-            curl -s -X POST \
-              "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/pages/projects" \
-              -H "Authorization: Bearer $TOKEN" \
-              -H "Content-Type: application/json" \
-              -d "{\"name\": \"$PROJECT\", \"production_branch\": \"main\"}"
-          fi
 
       - name: Deploy Pages
         uses: cloudflare/wrangler-action@v3
@@ -123,34 +103,30 @@ jobs:
           accountId: ${{ steps.creds.outputs.account }}
           command: pages deploy . --project-name=${{ matrix.project }} --branch=main --commit-dirty=true
 
-      - name: Remove wrangler.toml after deploy
-        run: rm -f wrangler.toml
-
-      - name: Set env vars
+      - name: Force Inject Vars via API
         env:
-          TOKEN:               ${{ steps.creds.outputs.token }}
-          ACCOUNT:             ${{ steps.creds.outputs.account }}
-          EDT_ADMIN:           ${{ secrets.EDT_ADMIN }}
-          EDT_UUID:            ${{ secrets.EDT_UUID }}
-          EDT_KEY:             ${{ secrets.EDT_KEY }}
-          EDT_PROXYIP:         ${{ vars.EDT_PROXYIP }}
-          EDT_HOST:            ${{ secrets.EDT_HOST }}
+          TOKEN: ${{ steps.creds.outputs.token }}
+          ACCOUNT: ${{ steps.creds.outputs.account }}
+          EDT_ADMIN: ${{ secrets.EDT_ADMIN }}
+          EDT_UUID: ${{ secrets.EDT_UUID }}
+          EDT_KEY: ${{ secrets.EDT_KEY }}
+          EDT_PROXYIP: ${{ secrets.EDT_PROXYIP }}
+          EDT_HOST: ${{ secrets.EDT_HOST }}
           EDT_KV_NAMESPACE_ID: ${{ secrets.EDT_KV_NAMESPACE_ID }}
-          PROJECT:             ${{ matrix.project }}
-          IS_MAIN:             ${{ matrix.is_main }}
+          PROJECT: ${{ matrix.project }}
+          IS_MAIN: ${{ matrix.is_main }}
         run: |
           if [ "$IS_MAIN" = "true" ]; then
-            HOST_VALUE="$EDT_HOST"
+            HOST_VAL="$EDT_HOST"
+            KV_JSON=", \"kv_namespaces\":{\"KV\":{\"namespace_id\":\"$EDT_KV_NAMESPACE_ID\"}}"
           else
-            HOST_VALUE=""
+            HOST_VAL=""
+            KV_JSON=""
           fi
-          
-          # 下面是单行 JSON 格式，确保 env_vars 和 kv_namespaces 同时被写入
-          curl -s -X PATCH \
-            "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/pages/projects/$PROJECT" \
+          curl -s -X PATCH "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/pages/projects/$PROJECT" \
             -H "Authorization: Bearer $TOKEN" \
             -H "Content-Type: application/json" \
-            -d "{\"deployment_configs\":{\"production\":{\"env_vars\":{\"ADMIN\":{\"value\":\"$EDT_ADMIN\",\"type\":\"secret_text\"},\"UUID\":{\"value\":\"$EDT_UUID\",\"type\":\"secret_text\"},\"KEY\":{\"value\":\"$EDT_KEY\",\"type\":\"secret_text\"},\"PROXYIP\":{\"value\":\"$EDT_PROXYIP\",\"type\":\"secret_text\"},\"HOST\":{\"value\":\"$HOST_VALUE\",\"type\":\"secret_text\"}},\"kv_namespaces\":{\"KV\":{\"namespace_id\":\"$EDT_KV_NAMESPACE_ID\"}}}}}" | python3 -m json.tool | grep success
+            -d "{\"deployment_configs\":{\"production\":{\"env_vars\":{\"ADMIN\":{\"value\":\"$EDT_ADMIN\",\"type\":\"secret_text\"},\"UUID\":{\"value\":\"$EDT_UUID\",\"type\":\"secret_text\"},\"KEY\":{\"value\":\"$EDT_KEY\",\"type\":\"secret_text\"},\"PROXYIP\":{\"value\":\"$EDT_PROXYIP\",\"type\":\"secret_text\"},\"HOST\":{\"value\":\"$HOST_VAL\",\"type\":\"secret_text\"}} $KV_JSON }}}" | python3 -m json.tool | grep success
 
   write-kv:
     needs: deploy
