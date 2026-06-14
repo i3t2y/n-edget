@@ -133,7 +133,7 @@ jobs:
           EDT_ADMIN:           ${{ secrets.EDT_ADMIN }}
           EDT_UUID:            ${{ secrets.EDT_UUID }}
           EDT_KEY:             ${{ secrets.EDT_KEY }}
-          EDT_PROXYIP:         ${{ secrets.EDT_PROXYIP }}
+          EDT_PROXYIP:         ${{ vars.EDT_PROXYIP }}
           EDT_HOST:            ${{ secrets.EDT_HOST }}
           EDT_KV_NAMESPACE_ID: ${{ secrets.EDT_KV_NAMESPACE_ID }}
           PROJECT:             ${{ matrix.project }}
@@ -145,27 +145,12 @@ jobs:
             HOST_VALUE=""
           fi
           
-          # 构造完整的配置 JSON，包含变量和 KV 绑定
+          # 下面是单行 JSON 格式，确保 env_vars 和 kv_namespaces 同时被写入
           curl -s -X PATCH \
             "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/pages/projects/$PROJECT" \
             -H "Authorization: Bearer $TOKEN" \
             -H "Content-Type: application/json" \
-            -d "{
-              \"deployment_configs\": {
-                \"production\": {
-                  \"env_vars\": {
-                    \"ADMIN\":   {\"value\": \"$EDT_ADMIN\",   \"type\": \"secret_text\"},
-                    \"UUID\":    {\"value\": \"$EDT_UUID\",    \"type\": \"secret_text\"},
-                    \"KEY\":     {\"value\": \"$EDT_KEY\",     \"type\": \"secret_text\"},
-                    \"PROXYIP\": {\"value\": \"$EDT_PROXYIP\", \"type\": \"secret_text\"},
-                    \"HOST\":    {\"value\": \"$HOST_VALUE\",  \"type\": \"secret_text\"}
-                  },
-                  \"kv_namespaces\": {
-                    \"KV\": { \"namespace_id\": \"$EDT_KV_NAMESPACE_ID\" }
-                  }
-                }
-              }
-            }" | python3 -m json.tool | grep success
+            -d "{\"deployment_configs\":{\"production\":{\"env_vars\":{\"ADMIN\":{\"value\":\"$EDT_ADMIN\",\"type\":\"secret_text\"},\"UUID\":{\"value\":\"$EDT_UUID\",\"type\":\"secret_text\"},\"KEY\":{\"value\":\"$EDT_KEY\",\"type\":\"secret_text\"},\"PROXYIP\":{\"value\":\"$EDT_PROXYIP\",\"type\":\"secret_text\"},\"HOST\":{\"value\":\"$HOST_VALUE\",\"type\":\"secret_text\"}},\"kv_namespaces\":{\"KV\":{\"namespace_id\":\"$EDT_KV_NAMESPACE_ID\"}}}}}" | python3 -m json.tool | grep success
 
   write-kv:
     needs: deploy
