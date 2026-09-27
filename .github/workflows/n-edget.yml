@@ -9,8 +9,11 @@ name: n-edget · Sync & Deploy
 on:
   push:
     branches: [main]
-  schedule:
-    - cron: '0 2 * * *'
+  # ⚠️ 每日定时 sync+deploy 已暂停（2026-09-27），与 main 保持一致。
+  #    迁移到 i3t2y/cf-deploy-core 未验证前，不该每天自动重部署一批 CF Pages 项目。
+  #    恢复：去掉下面两行行首的注释符（注意缩进对齐到 2 空格）。
+  # schedule:
+  #   - cron: '0 2 * * *'
   workflow_dispatch:
     inputs:
       skip_sync:
@@ -139,6 +142,9 @@ jobs:
             exit 1
           fi
 
+          # ⚠️ 必须显式初始化：脚本开了 set -u，而循环里第一行是 MATRIX="${MATRIX}…"
+          #    读一个未初始化的变量会直接 unbound variable 崩掉（线上真实故障）。
+          MATRIX=""
           i=0
           while IFS= read -r _acc; do
             [ -n "$_acc" ] || continue
@@ -194,7 +200,7 @@ jobs:
       # 本仓库特有的「对齐上游」「写 KV」仍留在本文件里（库不做这两块）。
       - name: 部署（cf-deploy-core）
         id: deploy
-        uses: i3t2y/cf-deploy-core@v1.1
+        uses: i3t2y/cf-deploy-core@v1.2
         with:
           deploy-target: pages
           cf-account-ids: ${{ secrets.CF_ACCOUNT_IDS }}
