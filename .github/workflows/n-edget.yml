@@ -196,6 +196,20 @@ jobs:
           keep_vars = true
           EOF
 
+      # ⚠️ GitHub 表达式不支持算术运算符 —— 在表达式里写加号会直接 422：
+      #    Unexpected symbol: '+'。所以「0 起 → 1 起」的换算必须在 bash 里做。
+      - name: 换算 1 起的账号序号
+        id: idx
+        env:
+          IDX0: ${{ matrix.index }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$IDX0" | grep -Eq '^[0-9]+$'; then
+            echo "::error::matrix.index 必须是非负整数，当前 '$IDX0'"
+            exit 1
+          fi
+          echo "account_index=$(( IDX0 + 1 ))" >> "$GITHUB_OUTPUT"
+
       # 凭据解析 / 部署 / 变量注入 / 回读校验 交给库；
       # 本仓库特有的「对齐上游」「写 KV」仍留在本文件里（库不做这两块）。
       - name: 部署（cf-deploy-core）
@@ -205,8 +219,8 @@ jobs:
           deploy-target: pages
           cf-account-ids: ${{ secrets.CF_ACCOUNT_IDS }}
           cf-api-tokens: ${{ secrets.CF_TOKENS }}
-          # matrix.index 是 0 起，库的 account-index 是 1 起
-          account-index: ${{ matrix.index + 1 }}
+          # matrix.index 是 0 起，库的 account-index 是 1 起（换算见上面的 idx 步骤）
+          account-index: ${{ steps.idx.outputs.account_index }}
           # 沿用既有的 sd00 / sd01 命名，不走库的 <prefix>-aNN wNN 派生
           explicit-name: ${{ matrix.project }}
           pages-output-dir: .
