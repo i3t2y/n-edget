@@ -161,36 +161,26 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+
+    # ⚠️ 这里的 env 名字 = 注入到 CF 里的变量名，必须保持 ADMIN / UUID / KEY … 不带 EDT_ 前缀。
+    #    因为 _worker.js 读的就是 env.ADMIN、env.UUID —— 若改成 EDT_ADMIN，
+    #    部署会「成功」但管理后台登不进去，属于最难排查的那类静默失效。
+    #    cf-deploy-core 按下面的 with.secrets 名单，从这里按同名取值。
+    env:
+      ADMIN:   ${{ secrets.EDT_ADMIN }}
+      UUID:    ${{ secrets.EDT_UUID }}
+      KEY:     ${{ secrets.EDT_KEY }}
+      PROXYIP: ${{ secrets.EDT_PROXYIP }}
+      # HOST 只给主项目，其余注入空串（与改造前行为一致）
+      HOST: ${{ matrix.is_main == 'true' && secrets.EDT_HOST || '' }}
+
     steps:
       - uses: actions/checkout@v6
         with:
           ref: main
 
-      - name: 取出本轮凭据
-        id: creds
-        env:
-          CF_ACCOUNT_IDS: ${{ secrets.CF_ACCOUNT_IDS }}
-          CF_TOKENS: ${{ secrets.CF_TOKENS }}
-          MATRIX_INDEX: ${{ matrix.index }}
-        run: |
-          set -euo pipefail
-          POS=$(( MATRIX_INDEX + 1 ))
-          ACCOUNT=$(printf '%s' "$CF_ACCOUNT_IDS" | tr ',; \n\t' '\n\n\n\n\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | sed -n "${POS}p")
-          TOKENS_LIST=$(printf '%s' "$CF_TOKENS"   | tr ',; \n\t' '\n\n\n\n\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$')
-          TOTAL=$(printf '%s' "$TOKENS_LIST" | grep -c .)
-          if [ "$TOTAL" -eq 1 ]; then
-            TOKEN=$(printf '%s' "$TOKENS_LIST" | sed -n '1p')
-          else
-            TOKEN=$(printf '%s' "$TOKENS_LIST" | sed -n "${POS}p")
-          fi
-          if [ -z "$ACCOUNT" ] || [ -z "$TOKEN" ]; then
-            echo "::error::第 ${MATRIX_INDEX} 个目标取不到 account/token（checkout 第 ${POS} 项）"
-            exit 1
-          fi
-          echo "account=${ACCOUNT}" >> "$GITHUB_OUTPUT"
-          echo "::add-mask::${TOKEN}"
-          echo "token=${TOKEN}"      >> "$GITHUB_OUTPUT"
-
+      # 上游的 wrangler.toml 可能带 kv_namespaces 等 Pages 用不到的配置，
+      # 先覆盖成干净的，避免影响 pages deploy
       - name: 生成干净的部署配置
         run: |
           cat > wrangler.toml <<'EOF'
@@ -200,66 +190,34 @@ jobs:
           keep_vars = true
           EOF
 
-      - name: Deploy Pages
-        uses: cloudflare/wrangler-action@v3
+      # 凭据解析 / 部署 / 变量注入 / 回读校验 交给库；
+      # 本仓库特有的「对齐上游」「写 KV」仍留在本文件里（库不做这两块）。
+      - name: 部署（cf-deploy-core）
+        id: deploy
+        uses: i3t2y/cf-deploy-core@v1.1
         with:
-          apiToken: ${{ steps.creds.outputs.token }}
-          accountId: ${{ steps.creds.outputs.account }}
-          command: pages deploy . --project-name=${{ matrix.project }} --branch=main --commit-dirty=true
+          deploy-target: pages
+          cf-account-ids: ${{ secrets.CF_ACCOUNT_IDS }}
+          cf-api-tokens: ${{ secrets.CF_TOKENS }}
+          # matrix.index 是 0 起，库的 account-index 是 1 起
+          account-index: ${{ matrix.index + 1 }}
+          # 沿用既有的 sd00 / sd01 命名，不走库的 <prefix>-aNN wNN 派生
+          explicit-name: ${{ matrix.project }}
+          pages-output-dir: .
+          # 试点阶段先沿用 v3（原流水线就是这个版本），跑通后再单独评估升 v4
+          wrangler-version: '3'
+          # KV 只绑主项目（与改造前一致）
+          kv-namespace-id: ${{ matrix.is_main == 'true' && secrets.EDT_KV_NAMESPACE_ID || '' }}
+          secrets: |
+            ADMIN
+            UUID
+            KEY
+            PROXYIP
+            HOST
 
-      - name: 注入环境变量与 KV 绑定
-        env:
-          TOKEN: ${{ steps.creds.outputs.token }}
-          ACCOUNT: ${{ steps.creds.outputs.account }}
-          PROJECT: ${{ matrix.project }}
-          IS_MAIN: ${{ matrix.is_main }}
-          EDT_ADMIN: ${{ secrets.EDT_ADMIN }}
-          EDT_UUID: ${{ secrets.EDT_UUID }}
-          EDT_KEY: ${{ secrets.EDT_KEY }}
-          EDT_PROXYIP: ${{ secrets.EDT_PROXYIP }}
-          EDT_HOST: ${{ secrets.EDT_HOST }}
-          EDT_KV_NAMESPACE_ID: ${{ secrets.EDT_KV_NAMESPACE_ID }}
+      - name: 结果
         run: |
-          set -euo pipefail
-          HOST_VAL=""
-          if [ "$IS_MAIN" = "true" ]; then HOST_VAL="${EDT_HOST:-}"; fi
-
-          PAYLOAD=$(jq -n \
-            --arg admin   "${EDT_ADMIN:-}" \
-            --arg uuid    "${EDT_UUID:-}" \
-            --arg key     "${EDT_KEY:-}" \
-            --arg proxyip "${EDT_PROXYIP:-}" \
-            --arg host    "${HOST_VAL}" \
-            '{
-              deployment_configs: {
-                production: {
-                  env_vars: {
-                    ADMIN:   { value: $admin,   type: "secret_text" },
-                    UUID:    { value: $uuid,    type: "secret_text" },
-                    KEY:     { value: $key,     type: "secret_text" },
-                    PROXYIP: { value: $proxyip, type: "secret_text" },
-                    HOST:    { value: $host,    type: "secret_text" }
-                  }
-                }
-              }
-            }')
-
-          if [ "$IS_MAIN" = "true" ] && [ -n "${EDT_KV_NAMESPACE_ID:-}" ]; then
-            PAYLOAD=$(jq --arg ns "$EDT_KV_NAMESPACE_ID" \
-              '.deployment_configs.production.kv_namespaces = { KV: { namespace_id: $ns } }' <<<"$PAYLOAD")
-          fi
-
-          RESP=$(curl -sS -X PATCH \
-            "https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/pages/projects/${PROJECT}" \
-            -H "Authorization: Bearer ${TOKEN}" \
-            -H "Content-Type: application/json" \
-            --data-binary "$PAYLOAD")
-
-          if ! printf '%s' "$RESP" | jq -e '.success == true' >/dev/null; then
-            echo "::error::注入 ${PROJECT} 的环境变量失败：$(printf '%s' "$RESP" | jq -c '.errors')"
-            exit 1
-          fi
-          echo "::notice::${PROJECT} 环境变量已就绪"
+          echo "::notice::${{ steps.deploy.outputs.target }} 校验结果=${{ steps.deploy.outputs.verified }}"
 
   write-kv:
     name: 写入自定义优选 IP 到 KV
