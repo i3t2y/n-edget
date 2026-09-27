@@ -1,0 +1,12 @@
+# 强制 LF：Windows 默认的 CRLF 会在 bash 脚本里留下 \r，
+# 表现为 `set -euo pipefail\r` 之类的怪错，而且 bash -n 查不出来，只有真跑才炸。
+# 本仓有 scripts/kv-put-add.sh，以及流水线里的 run 块，都受影响。
+* text=auto eol=lf
+
+*.sh  text eol=lf
+*.yml text eol=lf
+*.js  text eol=lf
+*.md  text eol=lf
+
+# 二进制，别做换行转换
+*.png binary
