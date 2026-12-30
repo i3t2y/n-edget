@@ -21,6 +21,10 @@ on:
         description: '跳过上游同步，仅重新部署当前代码'
         type: boolean
         default: false
+      only_domains:
+        description: '只绑自定义域和写 DNS，跳过部署'
+        type: boolean
+        default: false
       project_prefix:
         description: 'Pages 项目名前缀（默认 sd，会生成 sd00 / sd01 …）'
         type: string
@@ -324,6 +328,7 @@ jobs:
           echo "${PROJECT}.360710.xyz: $(printf '%s' "$RESP" | jq -c '{success, errors}')"
 
       - name: Deploy Pages
+        if: github.event.inputs.only_domains != 'true'
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ steps.creds.outputs.token }}
