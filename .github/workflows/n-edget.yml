@@ -310,9 +310,11 @@ jobs:
       - name: 写 DNS CNAME
         env:
           CF_TOKENS: ${{ secrets.CF_TOKENS }}
+          CF_DNS_TOKEN: ${{ secrets.CF_DNS_TOKEN }}
           PROJECT: ${{ matrix.project }}
         run: |
-          TOKEN=$(printf '%s' "$CF_TOKENS" | tr ',; \n\t' '\n\n\n\n\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | sed -n '1p')
+          TOKEN="${CF_DNS_TOKEN:-}"
+          if [ -z "$TOKEN" ]; then TOKEN=$(printf '%s' "$CF_TOKENS" | tr ',; \n\t' '\n\n\n\n\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | sed -n '1p'); fi
           ZONE_ID=$(curl -sS "https://api.cloudflare.com/client/v4/zones?name=360710.xyz" \
             -H "Authorization: Bearer ${TOKEN}" | jq -r '.result[0].id // empty')
           if [ -z "$ZONE_ID" ]; then echo "::warning::主账号 token 下未找到 360710.xyz zone，跳过 DNS"; exit 0; fi
