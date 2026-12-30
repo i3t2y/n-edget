@@ -1,0 +1,366 @@
+name: n-edget · Sync & Deploy
+
+# 本仓库是 cmliu/edgetunnel 的「镜像 + 自动部署」私有仓，不是 GitHub 意义上的 fork。
+# 流水线只做两件事：把 main 对齐到上游最新代码，然后把结果部署到一批 CF Pages 项目。
+#
+# ⚠️ 重要：main 分支会被本流水线 force-push 对齐上游。
+#    所有本仓库自有的内容都必须登记在下面的 SELF_PATHS 里，否则会在对齐时被抹掉。
+
+on:
+  push:
+    branches: [main]
+  # ⚠️ 每日定时 sync+deploy 已暂停（2026-09-27）。
+  #    原因：流水线本身「解析部署目标」已失败（见 Actions 历史），且正在迁移到
+  #    i3t2y/cf-deploy-core，未验证前不该每天自动重部署一批 CF Pages 项目。
+  #    恢复：去掉下面两行行首的注释符（注意缩进对齐到 2 空格）。
+  # schedule:
+  #   - cron: '0 2 * * *'
+  workflow_dispatch:
+    inputs:
+      skip_sync:
+        description: '跳过上游同步，仅重新部署当前代码'
+        type: boolean
+        default: false
+      project_prefix:
+        description: 'Pages 项目名前缀（默认 sd，会生成 sd00 / sd01 …）'
+        type: string
+        default: 'sd'
+
+permissions:
+  contents: write
+
+concurrency:
+  # 单次部署要保持串行：并发跑会互相覆盖同一个 Pages 项目的 production 部署
+  group: n-edget-pipeline
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: cmliu/edgetunnel
+  UPSTREAM_BRANCH: main
+  UPSTREAM_PIN: af4f9837e1843e34159018713bc8749ccec3004d
+  # 本仓库自有内容：每次对齐上游后会从这些路径重新落回
+  SELF_PATHS: >-
+    .github/workflows/n-edget.yml
+    N-EDGET.md
+    presets
+    scripts
+
+jobs:
+  sync:
+    name: 对齐上游并叠加自有内容
+    runs-on: ubuntu-latest
+    outputs:
+      proceed: ${{ steps.gate.outputs.proceed }}
+      upstream_sha: ${{ steps.pull.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          ref: main
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 拦截自触发的重复运行
+        id: gate
+        run: |
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.actor }}" = "github-actions[bot]" ]; then
+            echo "::notice::本轮由上一次流水线的 push 触发，跳过以避免无限套娃"
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "proceed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Sync upstream
+        id: pull
+        if: >-
+          steps.gate.outputs.proceed == 'true' &&
+          (github.event_name != 'workflow_dispatch' || github.event.inputs.skip_sync != 'true')
+        run: |
+          set -euo pipefail
+          git config user.name "n-edget-bot"
+          git config user.email "action@github.com"
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git" || true
+          git fetch upstream "${UPSTREAM_PIN}"
+          UPSTREAM_SHA=$(git rev-parse FETCH_HEAD)
+          echo "sha=${UPSTREAM_SHA}" >> "$GITHUB_OUTPUT"
+          echo "上游 HEAD: ${UPSTREAM_SHA}"
+
+          # 1) 先把自有内容搬出仓库，reset 之后再搬回来（reset 会删掉上游没有的文件）
+          STAGE=$(mktemp -d)
+          for p in ${SELF_PATHS}; do
+            [ -e "$p" ] || continue
+            mkdir -p "${STAGE}/$(dirname "$p")"
+            cp -a "$p" "${STAGE}/$p"
+          done
+
+          # 2) 硬对齐上游：丢弃本地历史分叉，避免 merge commit 越积越多、避免 -X theirs 悄悄吃掉改动
+          git reset --hard FETCH_HEAD
+
+          # 3) 落回自有内容
+          cp -a "${STAGE}/." .
+          rm -rf "$STAGE"
+
+          # 4) 上游那份 sync.yml 与本流水线职责重叠，且它的 reset 分支会清掉自有内容，恒定移除
+          rm -f .github/workflows/sync.yml
+
+          git add -A
+          if git diff --cached --quiet; then
+            echo "::notice::内容已与上游一致，无需提交"
+          else
+            git commit -m "chore: sync upstream ${UPSTREAM_SHA:0:7} + apply n-edget overlay [skip ci]"
+            git push --force-with-lease origin main
+          fi
+
+  plan:
+    name: 解析部署目标
+    needs: sync
+    if: needs.sync.outputs.proceed == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.build.outputs.matrix }}
+      count: ${{ steps.build.outputs.count }}
+      hosts: ${{ steps.build.outputs.hosts }}
+    steps:
+      - name: Build matrix from secrets
+        id: build
+        env:
+          CF_ACCOUNT_IDS: ${{ secrets.CF_ACCOUNT_IDS }}
+          CF_TOKENS: ${{ secrets.CF_TOKENS }}
+          PREFIX: ${{ github.event.inputs.project_prefix || 'sd' }}
+        run: |
+          set -euo pipefail
+
+          to_list() { printf '%s' "$1" | tr ',; \n\t' '\n\n\n\n\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' || true; }
+
+          ACCOUNTS=$(to_list "${CF_ACCOUNT_IDS:-}")
+          TOKENS=$(to_list "${CF_TOKENS:-}")
+          NA=$(printf '%s' "$ACCOUNTS" | grep -c . || true)
+          NT=$(printf '%s' "$TOKENS"   | grep -c . || true)
+
+          if [ "$NA" -eq 0 ]; then
+            echo "::error::secrets.CF_ACCOUNT_IDS 为空，无法部署"
+            exit 1
+          fi
+          if [ "$NT" -ne "$NA" ] && [ "$NT" -ne 1 ]; then
+            echo "::error::CF_ACCOUNT_IDS(${NA}) 与 CF_TOKENS(${NT}) 数量不匹配。两者需一一对应，或 CF_TOKENS 只填 1 个以在所有账号上复用同一个 token"
+            exit 1
+          fi
+
+          # ⚠️ 必须显式初始化：脚本开了 set -u，而循环里第一行是 MATRIX="${MATRIX}…"
+          #    读一个未初始化的变量会直接 unbound variable 崩掉（线上真实故障）。
+          MATRIX=""
+          HOSTS=""
+          i=0
+          while IFS= read -r _acc; do
+            [ -n "$_acc" ] || continue
+            _is_main=false
+            [ "$i" -eq 0 ] && _is_main=true
+            _hash=$(printf '%s' "${_acc}:n-edget-v1" | sha256sum | cut -c1-10 | tr '0-9' 'a-j')
+            _rand=$(printf '%s' "${_hash}" | cut -c1-6)
+            _rand2=$(printf '%s' "${_hash}" | cut -c7-10)
+            MATRIX="${MATRIX}{\"index\":${i},\"project\":\"${_rand}-${_rand2}\",\"is_main\":\"${_is_main}\"},"
+            HOSTS="${HOSTS}${_rand}-${_rand2}.360710.xyz,"
+            i=$((i + 1))
+          done <<< "$ACCOUNTS"
+          MATRIX="{\"include\":[${MATRIX%,}]}"
+
+          echo "count=${i}" >> "$GITHUB_OUTPUT"
+          echo "hosts=${HOSTS%,}" >> "$GITHUB_OUTPUT"
+          echo "matrix=${MATRIX}" >> "$GITHUB_OUTPUT"
+          echo "::notice::本次部署 ${i} 个 Pages 项目（随机命名）"
+          echo "HOSTS=${HOSTS%,}"
+
+  deploy:
+    name: "部署 ${{ matrix.project }}"
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+
+      - name: 取出本轮凭据
+        id: creds
+        env:
+          CF_ACCOUNT_IDS: ${{ secrets.CF_ACCOUNT_IDS }}
+          CF_TOKENS: ${{ secrets.CF_TOKENS }}
+          MATRIX_INDEX: ${{ matrix.index }}
+        run: |
+          set -euo pipefail
+          POS=$(( MATRIX_INDEX + 1 ))
+          ACCOUNT=$(printf '%s' "$CF_ACCOUNT_IDS" | tr ',; \n\t' '\n\n\n\n\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | sed -n "${POS}p")
+          TOKENS_LIST=$(printf '%s' "$CF_TOKENS"   | tr ',; \n\t' '\n\n\n\n\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$')
+          TOTAL=$(printf '%s' "$TOKENS_LIST" | grep -c .)
+          if [ "$TOTAL" -eq 1 ]; then
+            TOKEN=$(printf '%s' "$TOKENS_LIST" | sed -n '1p')
+          else
+            TOKEN=$(printf '%s' "$TOKENS_LIST" | sed -n "${POS}p")
+          fi
+          if [ -z "$ACCOUNT" ] || [ -z "$TOKEN" ]; then
+            echo "::error::第 ${MATRIX_INDEX} 个目标取不到 account/token（checkout 第 ${POS} 项）"
+            exit 1
+          fi
+          echo "account=${ACCOUNT}" >> "$GITHUB_OUTPUT"
+          echo "::add-mask::${TOKEN}"
+          echo "token=${TOKEN}"      >> "$GITHUB_OUTPUT"
+
+      - name: 生成干净的部署配置
+        run: |
+          cat > wrangler.toml <<'EOF'
+          name = "n-edget"
+          main = "_worker.js"
+          compatibility_date = "2025-11-04"
+          keep_vars = true
+          EOF
+
+      - name: 创建 Pages 项目（不存在才建）
+        env:
+          TOKEN: ${{ steps.creds.outputs.token }}
+          ACCOUNT: ${{ steps.creds.outputs.account }}
+          PROJECT: ${{ matrix.project }}
+        run: |
+          set -euo pipefail
+          for _try in 1 2 3; do
+            RESP=$(curl -sS -X POST "https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/pages/projects" \
+              -H "Authorization: Bearer ${TOKEN}" -H "Content-Type: application/json" \
+              --data "{\"name\":\"${PROJECT}\",\"production_branch\":\"main\"}")
+            echo "创建响应: $(printf '%s' "$RESP" | jq -c '{success, errors}')"
+            if printf '%s' "$RESP" | jq -e '.success == true' >/dev/null; then exit 0; fi
+            # 项目已存在则继续
+            if printf '%s' "$RESP" | jq -e '[.errors[].code] | index(8000002)' >/dev/null; then exit 0; fi
+            sleep 5
+          done
+          echo "::error::创建项目 ${PROJECT} 失败: $(printf '%s' "$RESP" | jq -c '.errors')"
+          exit 1
+
+      - name: 注入环境变量与 KV 绑定
+        env:
+          TOKEN: ${{ steps.creds.outputs.token }}
+          ACCOUNT: ${{ steps.creds.outputs.account }}
+          PROJECT: ${{ matrix.project }}
+          IS_MAIN: ${{ matrix.is_main }}
+          EDT_ADMIN: ${{ secrets.EDT_ADMIN }}
+          EDT_UUID: ${{ secrets.EDT_UUID }}
+          EDT_KEY: ${{ secrets.EDT_KEY }}
+          EDT_PROXYIP: ${{ secrets.EDT_PROXYIP }}
+          EDT_HOST: ${{ needs.plan.outputs.hosts }}
+          EDT_KV_NAMESPACE_ID: ${{ secrets.EDT_KV_NAMESPACE_ID }}
+        run: |
+          set -euo pipefail
+          HOST_VAL=""
+          if [ "$IS_MAIN" = "true" ]; then HOST_VAL="${EDT_HOST:-}"; fi
+
+          PAYLOAD=$(jq -n \
+            --arg admin   "${EDT_ADMIN:-}" \
+            --arg uuid    "${EDT_UUID:-}" \
+            --arg key     "${EDT_KEY:-}" \
+            --arg proxyip "${EDT_PROXYIP:-}" \
+            --arg host    "${HOST_VAL}" \
+            '{
+              deployment_configs: {
+                production: {
+                  env_vars: {
+                    ADMIN:   { value: $admin,   type: "secret_text" },
+                    UUID:    { value: $uuid,    type: "secret_text" },
+                    KEY:     { value: $key,     type: "secret_text" },
+                    PROXYIP: { value: $proxyip, type: "secret_text" },
+                    HOST:    { value: $host,    type: "secret_text" }
+                  }
+                }
+              }
+            }')
+
+          if [ "$IS_MAIN" = "true" ] && [ -n "${EDT_KV_NAMESPACE_ID:-}" ]; then
+            PAYLOAD=$(jq --arg ns "$EDT_KV_NAMESPACE_ID" \
+              '.deployment_configs.production.kv_namespaces = { KV: { namespace_id: $ns } }' <<<"$PAYLOAD")
+          fi
+
+          RESP=""
+          for _try in 1 2 3 4 5; do
+            RESP=$(curl -sS -X PATCH \
+              "https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/pages/projects/${PROJECT}" \
+              -H "Authorization: Bearer ${TOKEN}" \
+              -H "Content-Type: application/json" \
+              --data-binary "$PAYLOAD")
+            printf '%s' "$RESP" | jq -e '.success == true' >/dev/null && break
+            echo "注入第 ${_try} 次未成功，等待项目就绪后重试"
+            sleep 5
+          done
+
+          if ! printf '%s' "$RESP" | jq -e '.success == true' >/dev/null; then
+            echo "::error::注入 ${PROJECT} 的环境变量失败：$(printf '%s' "$RESP" | jq -c '.errors')"
+            exit 1
+          fi
+          echo "::notice::${PROJECT} 环境变量已就绪"
+
+      - name: 绑定自定义域
+        env:
+          TOKEN: ${{ steps.creds.outputs.token }}
+          ACCOUNT: ${{ steps.creds.outputs.account }}
+          PROJECT: ${{ matrix.project }}
+        run: |
+          RESP=$(curl -sS -X POST "https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/pages/projects/${PROJECT}/domains" \
+            -H "Authorization: Bearer ${TOKEN}" -H "Content-Type: application/json" \
+            --data "{\"name\":\"${PROJECT}.360710.xyz\"}")
+          echo "自定义域响应: $(printf '%s' "$RESP" | jq -c '{success, errors, status: .result.status}')"
+
+      - name: 写 DNS CNAME
+        env:
+          CF_TOKENS: ${{ secrets.CF_TOKENS }}
+          PROJECT: ${{ matrix.project }}
+        run: |
+          TOKEN=$(printf '%s' "$CF_TOKENS" | tr ',; \n\t' '\n\n\n\n\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | sed -n '1p')
+          ZONE_ID=$(curl -sS "https://api.cloudflare.com/client/v4/zones?name=360710.xyz" \
+            -H "Authorization: Bearer ${TOKEN}" | jq -r '.result[0].id // empty')
+          if [ -z "$ZONE_ID" ]; then echo "::warning::主账号 token 下未找到 360710.xyz zone，跳过 DNS"; exit 0; fi
+          RESP=$(curl -sS -X POST "https://api.cloudflare.com/client/v4/zones/${ZONE_ID}/dns_records" \
+            -H "Authorization: Bearer ${TOKEN}" -H "Content-Type: application/json" \
+            --data "{\"type\":\"CNAME\",\"name\":\"${PROJECT}.360710.xyz\",\"content\":\"${PROJECT}.pages.dev\",\"proxied\":true}")
+          echo "${PROJECT}.360710.xyz: $(printf '%s' "$RESP" | jq -c '{success, errors}')"
+
+      - name: Deploy Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ steps.creds.outputs.token }}
+          accountId: ${{ steps.creds.outputs.account }}
+          command: pages deploy . --project-name=${{ matrix.project }} --branch=main --commit-dirty=true
+
+  write-kv:
+    name: 写入自定义优选 IP 到 KV
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+
+      - name: Put ADD.txt into KV
+        env:
+          CF_ACCOUNT_IDS: ${{ secrets.CF_ACCOUNT_IDS }}
+          CF_TOKENS: ${{ secrets.CF_TOKENS }}
+          EDT_KV_NAMESPACE_ID: ${{ secrets.EDT_KV_NAMESPACE_ID }}
+          EDT_ADD_TXT: ${{ secrets.EDT_ADD_TXT }}
+        run: |
+          set -euo pipefail
+          if [ -z "${EDT_KV_NAMESPACE_ID:-}" ]; then
+            echo "::error::secrets.EDT_KV_NAMESPACE_ID 为空，跳过 KV 写入"
+            exit 1
+          fi
+          if [ -z "${EDT_ADD_TXT:-}" ]; then
+            echo "::notice::secrets.EDT_ADD_TXT 为空，跳过 KV 写入（后台会退回随机 IP 库）"
+            exit 0
+          fi
+          ACCOUNT=$(printf '%s' "$CF_ACCOUNT_IDS" | tr ',; \n\t' '\n\n\n\n\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | sed -n '1p')
+          TOKEN=$(printf '%s'   "$CF_TOKENS"      | tr ',; \n\t' '\n\n\n\n\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | sed -n '1p')
+
+          CODE=$(curl -sS -o /tmp/kv.json -w '%{http_code}' -X PUT \
+            "https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/storage/kv/namespaces/${EDT_KV_NAMESPACE_ID}/values/ADD.txt" \
+            -H "Authorization: Bearer ${TOKEN}" \
+            -H "Content-Type: text/plain" \
+            --data-binary "$EDT_ADD_TXT")
+
+          if [ "$CODE" != "200" ] || ! jq -e '.success == true' /tmp/kv.json >/dev/null 2>&1; then
+            echo "::error::KV 写入失败 HTTP ${CODE}：$(cat /tmp/kv.json)"
+            exit 1
+          fi
+          echo "::notice::ADD.txt 已写入 KV（$(printf '%s' "$EDT_ADD_TXT" | wc -c) 字节）"
